@@ -9,6 +9,7 @@
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -123,14 +124,15 @@
       <label class="drop" for="txtInput">
         <span class="drop-icon">📥</span>
         <b>PDF faylni tanlang</b>
-        <small>Matni bor (skaner qilinmagan) PDF</small>
+        <small>Matnli yoki skanerlangan PDF — skanerlangan sahifalar OCR orqali o'qiladi</small>
         <input type="file" id="txtInput" accept="application/pdf,.pdf" hidden>
       </label>
       <p class="status" id="txtStatus"></p>
+      <div class="progress hidden" id="txtProgress"><div id="txtBar"></div></div>
       <textarea id="txtOut" class="hidden" rows="14" readonly placeholder="Matn shu yerda chiqadi..."></textarea>
       <div class="actions hidden" id="txtActions">
-        <button class="btn primary" id="txtCopy">📋 Nusxalash</button>
-        <button class="btn ghost" id="txtDownload">⬇️ .txt yuklab olish</button>
+        <button class="btn primary" id="txtCopy">📋 Matnni nusxalash</button>
+        <button class="btn ghost" id="txtDownload">💾 .txt qilib yuklash</button>
       </div>
     </section>
     <!-- 5) COMPRESS -->

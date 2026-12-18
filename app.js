@@ -318,39 +318,114 @@
   let extractedText = "";
   let txtName = "matn";
 
+  // OCR tillari: rus + ingliz + o'zbek (lotin). Til ma'lumotlari birinchi marta yuklanadi va keshlanadi.
+  const OCR_LANGS = "rus+eng+uzb";
+  const OCR_LANG_PATH = "https://tessdata.projectnaptha.com/4.0.0_fast";
+  let ocrWorker = null;
+  let ocrListener = null; // joriy OCR progress tinglovchisi
+
+  async function getOcrWorker() {
+    if (ocrWorker) return ocrWorker;
+    if (typeof Tesseract === "undefined")
+      throw new Error("OCR kutubxonasi yuklanmadi (internet aloqasini tekshiring).");
+    ocrWorker = await Tesseract.createWorker(OCR_LANGS, 1, {
+      langPath: OCR_LANG_PATH,
+      logger: (m) => ocrListener && ocrListener(m),
+    });
+    return ocrWorker;
+  }
+
+  // pdf.js dagi matn elementlaridan satrlarni yig'ish
+  function textFromContent(content) {
+    let line = "", text = "";
+    for (const it of content.items) {
+      line += it.str;
+      if (it.hasEOL) { text += line + "\n"; line = ""; }
+      else if (it.str && !it.str.endsWith(" ")) line += " ";
+    }
+    return (text + line).trim();
+  }
+
+  // Skaner sahifani canvasga chizib, Tesseract orqali matnini o'qish
+  async function ocrPage(page) {
+    const vp = page.getViewport({ scale: 2 }); // ~144 dpi — OCR uchun yetarli aniqlik
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.floor(vp.width);
+    canvas.height = Math.floor(vp.height);
+    const ctx = canvas.getContext("2d", { alpha: false });
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: ctx, viewport: vp }).promise;
+    const worker = await getOcrWorker();
+    const { data } = await worker.recognize(canvas);
+    canvas.width = canvas.height = 0; // xotirani bo'shatish
+    return data.text.trim();
+  }
+
+  function setTxtProgress(frac) {
+    const pct = Math.min(100, Math.round(frac * 100));
+    $("txtBar").style.width = pct + "%";
+    $("txtProgress").classList.remove("hidden");
+    return pct;
+  }
+
   async function extractText(file) {
     if (!file || !isPdf(file)) return setStatus("txtStatus", "Iltimos, PDF fayl tanlang.", "error");
     $("txtOut").classList.add("hidden");
     $("txtActions").classList.add("hidden");
+    $("txtProgress").classList.add("hidden");
+    setStatus("txtStatus", "Matn o'qilmoqda: 0%…");
     try {
-      const pdf = await pdfjsLib.getDocument({ data: await readBuf(file) }).promise;
+      const pdf = await pdfjsLib.getDocument({ data: (await readBuf(file)).slice(0) }).promise;
+      const n = pdf.numPages;
       const chunks = [];
-      for (let i = 1; i <= pdf.numPages; i++) {
-        setStatus("txtStatus", `O'qilmoqda: ${i}/${pdf.numPages}…`);
+      let ocrCount = 0, foundCount = 0;
+
+      for (let i = 1; i <= n; i++) {
         const page = await pdf.getPage(i);
-        const content = await page.getTextContent();
-        let line = "", text = "";
-        for (const it of content.items) {
-          line += it.str;
-          if (it.hasEOL) { text += line + "\n"; line = ""; } else if (it.str && !it.str.endsWith(" ")) line += " ";
+        let text = textFromContent(await page.getTextContent());
+
+        if (text) {
+          foundCount++;
+        } else {
+          // Matn qatlami yo'q — skaner qilingan sahifa: OCR
+          ocrCount++;
+          ocrListener = (m) => {
+            if (m.status === "recognizing text") {
+              const pct = setTxtProgress((i - 1 + m.progress) / n);
+              setStatus("txtStatus", `Matn o'qilmoqda: ${pct}%… (${i}/${n} sahifa, OCR)`);
+            } else if (m.status && m.status.includes("loading")) {
+              setStatus("txtStatus", `OCR tillari yuklanmoqda… (bir martalik)`);
+            }
+          };
+          try {
+            text = await ocrPage(page);
+          } finally {
+            ocrListener = null;
+          }
+          foundCount += text ? 1 : 0;
         }
-        text += line;
-        chunks.push(`--- ${i}-sahifa ---\n${text.trim()}`);
+
+        chunks.push(`--- ${i}-sahifa ---\n${text || "(matn topilmadi)"}`);
+        const pct = setTxtProgress(i / n);
+        setStatus("txtStatus", `Matn o'qilmoqda: ${pct}%… (${i}/${n} sahifa)`);
       }
-      extractedText = chunks.join("\n\n");
-      txtName = file.name.replace(/\.pdf$/i, "") || "matn";
-      const hasText = extractedText.replace(/--- \d+-sahifa ---/g, "").trim().length > 0;
-      if (!hasText) {
-        setStatus("txtStatus", "Bu PDF da matn topilmadi (ehtimol, skaner qilingan rasm).", "error");
+
+      if (foundCount === 0) {
+        setStatus("txtStatus", "Bu PDF da matn topilmadi.", "error");
         return;
       }
+
+      extractedText = chunks.join("\n\n");
+      txtName = file.name.replace(/\.pdf$/i, "") || "matn";
       $("txtOut").value = extractedText;
       $("txtOut").classList.remove("hidden");
       $("txtActions").classList.remove("hidden");
-      setStatus("txtStatus", `Tayyor! ${pdf.numPages} sahifadan ${extractedText.length} belgi olindi.`, "ok");
+      const ocrNote = ocrCount ? ` (${ocrCount} sahifa OCR orqali o'qildi)` : "";
+      setStatus("txtStatus", `Tayyor! ${n} sahifadan ${extractedText.length} belgi olindi${ocrNote}.`, "ok");
     } catch (e) {
       console.error(e);
-      setStatus("txtStatus", "Xatolik: PDF ni o'qib bo'lmadi.", "error");
+      setStatus("txtStatus", e.message || "Xatolik: PDF ni o'qib bo'lmadi.", "error");
     }
   }
   wireDrop(document.querySelector('label[for="txtInput"]'), $("txtInput"),

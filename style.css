@@ -166,6 +166,8 @@ textarea {
   width: 100%; background: var(--bg); color: var(--text);
 }
 .field select:focus { outline: 2px solid var(--red); border-color: transparent; }
+.progress { margin-top: 10px; height: 10px; background: var(--bg-alt); border-radius: 999px; overflow: hidden; }
+.progress div { height: 100%; width: 0; background: var(--red); transition: width .2s; }
 .note { margin-top: 14px; padding: 12px 14px; border-radius: 12px; background: var(--bg-alt); color: var(--muted); font-size: .85rem; }
 
 @media (max-width: 360px) { .cards { grid-template-columns: 1fr; } .card.wide { grid-column: auto; } }
