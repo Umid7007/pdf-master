@@ -78,7 +78,7 @@
   if (tg) tg.BackButton.onClick(() => show("home"));
 
   /* ---------- Tartiblanadigan ro'yxat (rasm va merge uchun) ---------- */
-  function createSortable({ listEl, runBtn, minItems, isImage }) {
+  function createSortable({ listEl, runBtn, minItems, isImage, onEdit }) {
     let items = []; // {file, url?}
 
     function render() {
@@ -126,6 +126,7 @@
         };
         mk("↑", "Yuqoriga", i === 0, () => move(i, -1));
         mk("↓", "Pastga", i === items.length - 1, () => move(i, 1));
+        if (onEdit) mk("✂️", "Kesish / Skaner", false, () => onEdit(i));
         mk("✕", "Olib tashlash", false, () => remove(i));
         li.appendChild(ctrl);
         listEl.appendChild(li);
@@ -155,7 +156,18 @@
       items = [];
       render();
     }
-    return { add, clear, get files() { return items.map((i) => i.file); } };
+    // Rasmni qayta ishlangan fayl bilan almashtirish (skaner natijasi)
+    function update(i, file) {
+      const old = items[i];
+      if (old && old.url) URL.revokeObjectURL(old.url);
+      items[i] = { file, url: isImage ? URL.createObjectURL(file) : null };
+      render();
+    }
+    return {
+      add, clear, update,
+      get(i) { return items[i] && items[i].file; },
+      get files() { return items.map((i) => i.file); },
+    };
   }
 
   function wireDrop(labelEl, inputEl, onFiles, accept) {
@@ -181,6 +193,7 @@
   /* ================= 1) RASM -> PDF ================= */
   const imgList = createSortable({
     listEl: $("imgList"), runBtn: $("imgRun"), minItems: 1, isImage: true,
+    onEdit: (i) => openScanner(i),
   });
   wireDrop(document.querySelector('label[for="imgInput"]'), $("imgInput"),
     (files) => imgList.add(files.filter(isImg)), isImg);
@@ -219,6 +232,169 @@
       setStatus("imgStatus", "Xatolik: rasmlarni o'qib bo'lmadi.", "error");
     } finally {
       btn.disabled = imgList.files.length < 1;
+    }
+  });
+
+  /* ============ HUJJAT SKANERI (Cropper.js + filtrlar) ============ */
+  let scanner = null;      // Cropper instansiyasi
+  let scanIndex = -1;      // tahrirlanayotgan rasm indeksi
+  let scanFilter = "orig";
+  let scanPreviewTimer = null;
+  let scanUrl = null;
+
+  // Piksel qayta ishlash: yorqin hujjat (fon oqarishi) yoki B&W (Otsu chegarasi)
+  function applyScanFilter(canvas, mode) {
+    if (mode === "orig") return canvas;
+    const ctx = canvas.getContext("2d");
+    const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const d = img.data;
+    const clamp = (v) => (v < 0 ? 0 : v > 255 ? 255 : v);
+
+    if (mode === "bright") {
+      // kontrast 1.4x, yorqinlik +20, yorqin fon (lum > 185) to'liq oq
+      for (let i = 0; i < d.length; i += 4) {
+        let r = clamp((d[i] - 128) * 1.4 + 148);
+        let g = clamp((d[i + 1] - 128) * 1.4 + 148);
+        let b = clamp((d[i + 2] - 128) * 1.4 + 148);
+        const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+        if (lum > 185) { r = g = b = 255; }
+        d[i] = r; d[i + 1] = g; d[i + 2] = b;
+      }
+    } else if (mode === "bw") {
+      // Otsu usuli bilan global chegara topib, qog'oz oppoq, matn qop-qora
+      const n = canvas.width * canvas.height;
+      const gray = new Uint8Array(n);
+      const hist = new Array(256).fill(0);
+      for (let p = 0, i = 0; p < n; p++, i += 4) {
+        const l = Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
+        gray[p] = l;
+        hist[l]++;
+      }
+      let sumAll = 0;
+      for (let t = 0; t < 256; t++) sumAll += t * hist[t];
+      let wB = 0, sumB = 0, best = -1, thr = 128;
+      for (let t = 0; t < 256; t++) {
+        wB += hist[t];
+        if (!wB) continue;
+        const wF = n - wB;
+        if (!wF) break;
+        sumB += t * hist[t];
+        const mB = sumB / wB, mF = (sumAll - sumB) / wF;
+        const between = wB * wF * (mB - mF) * (mB - mF);
+        if (between > best) { best = between; thr = t; }
+      }
+      for (let p = 0, i = 0; p < n; p++, i += 4) {
+        const v = gray[p] > thr ? 255 : 0;
+        d[i] = d[i + 1] = d[i + 2] = v;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    return canvas;
+  }
+
+  function renderScanPreview() {
+    if (!scanner) return;
+    const src = scanner.getCroppedCanvas({ maxWidth: 900, maxHeight: 900, fillColor: "#fff" });
+    const out = applyScanFilter(src, scanFilter);
+    const box = $("scanPreview");
+    box.innerHTML = "";
+    box.appendChild(out);
+  }
+  function schedulePreview() {
+    clearTimeout(scanPreviewTimer);
+    scanPreviewTimer = setTimeout(renderScanPreview, 200);
+  }
+
+  function setScanFilter(mode) {
+    scanFilter = mode;
+    document.querySelectorAll(".fbtn").forEach((b) =>
+      b.classList.toggle("active", b.dataset.filter === mode));
+    renderScanPreview();
+  }
+
+  function closeScanner() {
+    clearTimeout(scanPreviewTimer);
+    if (scanner) { scanner.destroy(); scanner = null; }
+    if (scanUrl) { URL.revokeObjectURL(scanUrl); scanUrl = null; }
+    $("scanPreview").innerHTML = "";
+    $("scanModal").classList.add("hidden");
+    scanIndex = -1;
+  }
+
+  function openScanner(i) {
+    const file = imgList.get(i);
+    if (!file) return;
+    if (typeof Cropper === "undefined") {
+      toast("Kesish kutubxonasi yuklanmadi (internet aloqasini tekshiring).");
+      return;
+    }
+    closeScanner();
+    scanIndex = i;
+    scanFilter = "orig";
+    setScanFilter("orig");
+    $("scanModal").classList.remove("hidden");
+
+    scanUrl = URL.createObjectURL(file);
+    const img = $("scanImg");
+    img.onload = () => {
+      scanner = new Cropper(img, {
+        viewMode: 1,
+        dragMode: "move",
+        autoCropArea: 0.92,
+        background: false,
+        responsive: true,
+        checkOrientation: true,
+        ready: () => renderScanPreview(),
+        crop: () => schedulePreview(),
+      });
+    };
+    img.onerror = () => {
+      closeScanner();
+      toast("Rasmni ochib bo'lmadi.");
+    };
+    img.src = scanUrl;
+  }
+
+  $("scanClose").addEventListener("click", closeScanner);
+  $("scanCancel").addEventListener("click", closeScanner);
+  $("scanModal").addEventListener("click", (e) => { if (e.target.id === "scanModal") closeScanner(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("scanModal").classList.contains("hidden")) closeScanner();
+  });
+  $("scanRotate").addEventListener("click", () => {
+    if (!scanner) return;
+    scanner.rotate(90);
+    renderScanPreview();
+  });
+  $("scanReset").addEventListener("click", () => {
+    if (!scanner) return;
+    scanner.reset();
+    renderScanPreview();
+  });
+  document.querySelectorAll(".fbtn").forEach((b) =>
+    b.addEventListener("click", () => setScanFilter(b.dataset.filter)));
+
+  $("scanSave").addEventListener("click", () => {
+    if (!scanner || scanIndex < 0) return;
+    const btn = $("scanSave");
+    btn.disabled = true;
+    try {
+      // Asl o'lchamdagi kesilgan va burilgan tasvir + tanlangan filtr
+      const canvas = applyScanFilter(scanner.getCroppedCanvas({ fillColor: "#fff" }), scanFilter);
+      canvas.toBlob((blob) => {
+        btn.disabled = false;
+        if (!blob) { toast("Saqlab bo'lmadi, qayta urinib ko'ring."); return; }
+        const orig = imgList.get(scanIndex);
+        const base = (orig && orig.name.replace(/\.[^.]+$/, "")) || "rasm";
+        const file = new File([blob], `${base}_skan.jpg`, { type: "image/jpeg" });
+        imgList.update(scanIndex, file);
+        closeScanner();
+        toast("Saqlandi ✅");
+      }, "image/jpeg", 0.92);
+    } catch (e) {
+      console.error(e);
+      btn.disabled = false;
+      toast("Xatolik: rasmni qayta ishlab bo'lmadi.");
     }
   });
 
@@ -324,14 +500,25 @@
   let ocrWorker = null;
   let ocrListener = null; // joriy OCR progress tinglovchisi
 
+  // Tesseract fayllari aniq versiyaga bog'langan (tesseract.js@5 va tesseract.js-core@5)
+  const OCR_WORKER_PATH = "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js";
+  const OCR_CORE_PATH = "https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.1";
+
   async function getOcrWorker() {
     if (ocrWorker) return ocrWorker;
     if (typeof Tesseract === "undefined")
-      throw new Error("OCR kutubxonasi yuklanmadi (internet aloqasini tekshiring).");
-    ocrWorker = await Tesseract.createWorker(OCR_LANGS, 1, {
-      langPath: OCR_LANG_PATH,
-      logger: (m) => ocrListener && ocrListener(m),
-    });
+      throw new Error("OCR kutubxonasi (Tesseract.js) yuklanmadi. Internet aloqasini yoki brauzer blokerini tekshiring.");
+    try {
+      ocrWorker = await Tesseract.createWorker(OCR_LANGS, 1, {
+        workerPath: OCR_WORKER_PATH,
+        corePath: OCR_CORE_PATH,
+        langPath: OCR_LANG_PATH,
+        logger: (m) => ocrListener && ocrListener(m),
+      });
+    } catch (e) {
+      console.error("OCR init xatosi:", e);
+      throw new Error(`OCR tillari (${OCR_LANGS}) yuklanmadi. Tarmoqni tekshirib, qayta urinib ko'ring.`);
+    }
     return ocrWorker;
   }
 

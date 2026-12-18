@@ -168,6 +168,31 @@ textarea {
 .field select:focus { outline: 2px solid var(--red); border-color: transparent; }
 .progress { margin-top: 10px; height: 10px; background: var(--bg-alt); border-radius: 999px; overflow: hidden; }
 .progress div { height: 100%; width: 0; background: var(--red); transition: width .2s; }
+/* Hujjat skaneri modali */
+.modal {
+  position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, .55);
+  display: flex; align-items: center; justify-content: center; padding: 12px;
+}
+.modal-box {
+  background: var(--bg); border-radius: var(--radius); width: 100%; max-width: 720px;
+  max-height: 94vh; overflow: auto; padding: 18px; display: flex; flex-direction: column; gap: 12px;
+}
+.modal-head { display: flex; align-items: center; justify-content: space-between; }
+.modal-head h3 { color: var(--red-dark); }
+.modal-x { border: 0; background: var(--bg-alt); width: 36px; height: 36px; border-radius: 10px; cursor: pointer; font-size: 1rem; }
+.scan-hint { color: var(--muted); font-size: .88rem; }
+.scan-stage { background: #111; border-radius: 12px; height: min(52vh, 420px); overflow: hidden; }
+.scan-stage img { display: block; max-width: 100%; }
+.scan-tools, .scan-filters { display: flex; flex-wrap: wrap; gap: 8px; }
+.scan-tools .btn { flex: 1; padding: 10px 14px; font-size: .92rem; }
+.fbtn {
+  flex: 1 1 160px; border: 1px solid var(--border); background: var(--bg-alt); color: var(--text);
+  border-radius: 12px; padding: 10px 12px; font-size: .9rem; font-weight: 600; cursor: pointer;
+}
+.fbtn.active { border-color: var(--red); background: var(--red-soft); color: var(--red-dark); }
+.scan-result span { font-size: .88rem; color: var(--muted); }
+#scanPreview { margin-top: 6px; background: var(--bg-alt); border-radius: 12px; padding: 8px; min-height: 80px; text-align: center; }
+#scanPreview canvas { max-width: 100%; max-height: 32vh; border-radius: 6px; }
 .note { margin-top: 14px; padding: 12px 14px; border-radius: 12px; background: var(--bg-alt); color: var(--muted); font-size: .85rem; }
 
 @media (max-width: 360px) { .cards { grid-template-columns: 1fr; } .card.wide { grid-column: auto; } }

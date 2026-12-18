@@ -10,6 +10,8 @@
   <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.6.2/cropper.min.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.6.2/cropper.min.js"></script>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -164,6 +166,35 @@
   <footer class="footer">
     <p>PDF Master · portfolio loyihasi · <span id="envLabel">Web</span></p>
   </footer>
+
+  <!-- Hujjat skaneri (Cropper.js) -->
+  <div class="modal hidden" id="scanModal" role="dialog" aria-modal="true" aria-labelledby="scanTitle">
+    <div class="modal-box">
+      <header class="modal-head">
+        <h3 id="scanTitle">✂️ Hujjat skaneri</h3>
+        <button class="modal-x" id="scanClose" aria-label="Yopish">✕</button>
+      </header>
+      <p class="scan-hint">Chetlarini tortib keraksizini kesing. Pastda filtrni tanlang.</p>
+      <div class="scan-stage"><img id="scanImg" alt=""></div>
+      <div class="scan-tools">
+        <button class="btn ghost" id="scanRotate">↻ 90°</button>
+        <button class="btn ghost" id="scanReset">Tiklash</button>
+      </div>
+      <div class="scan-filters">
+        <button class="fbtn active" data-filter="orig">🖼 Asl holat</button>
+        <button class="fbtn" data-filter="bright">✨ Yorqin hujjat</button>
+        <button class="fbtn" data-filter="bw">📄 Oq-qora skaner (B&amp;W)</button>
+      </div>
+      <div class="scan-result">
+        <span>Natija ko'rinishi</span>
+        <div id="scanPreview"></div>
+      </div>
+      <div class="actions">
+        <button class="btn primary" id="scanSave">💾 Saqlash</button>
+        <button class="btn ghost" id="scanCancel">Bekor qilish</button>
+      </div>
+    </div>
+  </div>
 
   <div class="toast" id="toast"></div>
   <script src="app.js"></script>
