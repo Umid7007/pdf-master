@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#e53935">
+  <title>PDF Master — PDF vositalari</title>
+  <meta name="description" content="Rasmlarni PDF qilish, PDF birlashtirish, sahifalarni ajratish va matn olish — to'liq brauzeringizda, bepul va xavfsiz.">
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand" id="brand">
+      <span class="logo">PDF</span>
+      <span class="brand-text">PDF Master</span>
+    </div>
+    <button class="btn-back hidden" id="backBtn">← Orqaga</button>
+  </header>
+
+  <main class="container">
+    <!-- BOSH EKRAN -->
+    <section id="home">
+      <div class="hero">
+        <h1>PDF bilan ishlash — <span>oson va bepul</span></h1>
+        <p>Barcha amallar to'g'ridan-to'g'ri qurilmangizda bajariladi. Fayllaringiz hech qayerga yuklanmaydi.</p>
+      </div>
+
+      <div class="cards">
+        <button class="card" data-tool="img2pdf">
+          <span class="card-icon">🖼</span>
+          <h3>Rasmlarni PDF qilish</h3>
+          <p>JPG va PNG rasmlarni bitta PDF faylga aylantiring.</p>
+        </button>
+        <button class="card" data-tool="merge">
+          <span class="card-icon">🔗</span>
+          <h3>PDF birlashtirish</h3>
+          <p>Bir nechta PDF faylni ketma-ket ulab, bitta qiling.</p>
+        </button>
+        <button class="card" data-tool="split">
+          <span class="card-icon">✂️</span>
+          <h3>Sahifalarni ajratish</h3>
+          <p>Kerakli sahifalarni (1-3, 5) alohida PDF qilib oling.</p>
+        </button>
+        <button class="card" data-tool="pdf2txt">
+          <span class="card-icon">📄</span>
+          <h3>PDF dan matn olish</h3>
+          <p>PDF ichidagi matnni nusxalash uchun chiqarib beradi.</p>
+        </button>
+        <button class="card wide" data-tool="compress">
+          <span class="card-icon">🗜</span>
+          <h3>PDF hajmini kichraytirish</h3>
+          <p>Sahifalarni siqilgan rasm sifatida qayta yig'ib, hajmini 2-3 barobar kamaytiring.</p>
+        </button>
+      </div>
+
+      <div class="features">
+        <div>🔒 <b>Xavfsiz</b><span>Fayllar serverga yuborilmaydi</span></div>
+        <div>⚡ <b>Tez</b><span>Brauzeringizda bir zumda</span></div>
+        <div>🆓 <b>Bepul</b><span>Cheklovsiz va ro'yxatdan o'tmasdan</span></div>
+      </div>
+    </section>
+
+    <!-- 1) RASM -> PDF -->
+    <section id="tool-img2pdf" class="tool hidden">
+      <h2>🖼 Rasmlarni PDF qilish</h2>
+      <label class="drop" for="imgInput">
+        <span class="drop-icon">📥</span>
+        <b>Rasmlarni tanlang</b>
+        <small>JPG, PNG, WEBP — bir nechta tanlash mumkin</small>
+        <input type="file" id="imgInput" accept="image/*" multiple hidden>
+      </label>
+      <ul class="list" id="imgList"></ul>
+      <div class="actions">
+        <button class="btn primary" id="imgRun" disabled>✅ PDF yaratish</button>
+        <button class="btn ghost" id="imgClear">Tozalash</button>
+      </div>
+      <p class="status" id="imgStatus"></p>
+    </section>
+
+    <!-- 2) MERGE -->
+    <section id="tool-merge" class="tool hidden">
+      <h2>🔗 PDF birlashtirish</h2>
+      <label class="drop" for="mergeInput">
+        <span class="drop-icon">📥</span>
+        <b>PDF fayllarni tanlang</b>
+        <small>Kamida 2 ta fayl. Tartibini o'zgartirishingiz mumkin</small>
+        <input type="file" id="mergeInput" accept="application/pdf,.pdf" multiple hidden>
+      </label>
+      <ul class="list" id="mergeList"></ul>
+      <div class="actions">
+        <button class="btn primary" id="mergeRun" disabled>✅ Birlashtirish</button>
+        <button class="btn ghost" id="mergeClear">Tozalash</button>
+      </div>
+      <p class="status" id="mergeStatus"></p>
+    </section>
+
+    <!-- 3) SPLIT -->
+    <section id="tool-split" class="tool hidden">
+      <h2>✂️ Sahifalarni ajratish</h2>
+      <label class="drop" for="splitInput">
+        <span class="drop-icon">📥</span>
+        <b>PDF faylni tanlang</b>
+        <small>Bitta PDF fayl</small>
+        <input type="file" id="splitInput" accept="application/pdf,.pdf" hidden>
+      </label>
+      <p class="fileinfo" id="splitInfo"></p>
+      <div class="field">
+        <label for="splitRange">Sahifa raqamlari</label>
+        <input type="text" id="splitRange" placeholder="Masalan: 1-3, 5" autocomplete="off" inputmode="text">
+      </div>
+      <div class="actions">
+        <button class="btn primary" id="splitRun" disabled>✂️ Ajratib olish</button>
+      </div>
+      <p class="status" id="splitStatus"></p>
+    </section>
+
+    <!-- 4) PDF -> TEXT -->
+    <section id="tool-pdf2txt" class="tool hidden">
+      <h2>📄 PDF dan matn olish</h2>
+      <label class="drop" for="txtInput">
+        <span class="drop-icon">📥</span>
+        <b>PDF faylni tanlang</b>
+        <small>Matni bor (skaner qilinmagan) PDF</small>
+        <input type="file" id="txtInput" accept="application/pdf,.pdf" hidden>
+      </label>
+      <p class="status" id="txtStatus"></p>
+      <textarea id="txtOut" class="hidden" rows="14" readonly placeholder="Matn shu yerda chiqadi..."></textarea>
+      <div class="actions hidden" id="txtActions">
+        <button class="btn primary" id="txtCopy">📋 Nusxalash</button>
+        <button class="btn ghost" id="txtDownload">⬇️ .txt yuklab olish</button>
+      </div>
+    </section>
+    <!-- 5) COMPRESS -->
+    <section id="tool-compress" class="tool hidden">
+      <h2>🗜 PDF hajmini kichraytirish</h2>
+      <label class="drop" for="compInput">
+        <span class="drop-icon">📥</span>
+        <b>PDF faylni tanlang</b>
+        <small>Sahifalar siqilgan rasm sifatida qayta yig'iladi</small>
+        <input type="file" id="compInput" accept="application/pdf,.pdf" hidden>
+      </label>
+      <p class="fileinfo" id="compInfo"></p>
+      <div class="field">
+        <label for="compLevel">Siqish darajasi</label>
+        <select id="compLevel">
+          <option value="light">Yengil — sifat yuqori</option>
+          <option value="medium" selected>O'rtacha — tavsiya etiladi</option>
+          <option value="strong">Kuchli — eng kichik hajm</option>
+        </select>
+      </div>
+      <div class="actions">
+        <button class="btn primary" id="compRun" disabled>🗜 Siqish</button>
+      </div>
+      <p class="status" id="compStatus"></p>
+      <p class="note">⚠️ Siqilgan PDF da matn rasm ko'rinishida bo'ladi, uni nusxalab bo'lmaydi. Matn kerak bo'lsa avval «PDF dan matn olish» vositasidan foydalaning.</p>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <p>PDF Master · portfolio loyihasi · <span id="envLabel">Web</span></p>
+  </footer>
+
+  <div class="toast" id="toast"></div>
+  <script src="app.js"></script>
+</body>
+</html>

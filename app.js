@@ -1,0 +1,462 @@
+/* PDF Master — barcha amallar brauzerda bajariladi (pdf-lib + pdf.js) */
+(() => {
+  "use strict";
+
+  const { PDFDocument } = PDFLib;
+  pdfjsLib.GlobalWorkerOptions.workerSrc =
+    "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+
+  const $ = (id) => document.getElementById(id);
+  const tg = window.Telegram && window.Telegram.WebApp;
+  const inTelegram = !!(tg && tg.initData);
+
+  /* ---------- Telegram Mini App sozlamalari ---------- */
+  if (tg) {
+    tg.ready();
+    tg.expand();
+    if (inTelegram) {
+      $("envLabel").textContent = "Telegram Mini App";
+      try { tg.setHeaderColor("#e53935"); } catch (_) {}
+    }
+  }
+
+  /* ---------- Yordamchi funksiyalar ---------- */
+  let toastTimer;
+  function toast(msg) {
+    const t = $("toast");
+    t.textContent = msg;
+    t.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove("show"), 2200);
+  }
+
+  function setStatus(id, msg, type = "") {
+    const el = $(id);
+    el.textContent = msg;
+    el.className = "status " + type;
+  }
+
+  function fmtSize(b) {
+    if (b < 1024) return b + " B";
+    if (b < 1048576) return (b / 1024).toFixed(1) + " KB";
+    return (b / 1048576).toFixed(1) + " MB";
+  }
+
+  function download(bytes, filename, mime = "application/pdf") {
+    const blob = new Blob([bytes], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    if (inTelegram) {
+      toast("Yuklanmasa, saytni brauzerda oching ↗");
+    }
+  }
+
+  const readBuf = (file) => file.arrayBuffer();
+
+  /* ---------- Navigatsiya ---------- */
+  const sections = ["home", "tool-img2pdf", "tool-merge", "tool-split", "tool-pdf2txt", "tool-compress"];
+  function show(id) {
+    sections.forEach((s) => $(s).classList.toggle("hidden", s !== id));
+    const isHome = id === "home";
+    $("backBtn").classList.toggle("hidden", isHome);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    if (tg) {
+      if (isHome) tg.BackButton.hide(); else tg.BackButton.show();
+    }
+  }
+  document.querySelectorAll(".card").forEach((c) =>
+    c.addEventListener("click", () => show("tool-" + c.dataset.tool))
+  );
+  $("backBtn").addEventListener("click", () => show("home"));
+  $("brand").addEventListener("click", () => show("home"));
+  if (tg) tg.BackButton.onClick(() => show("home"));
+
+  /* ---------- Tartiblanadigan ro'yxat (rasm va merge uchun) ---------- */
+  function createSortable({ listEl, runBtn, minItems, isImage }) {
+    let items = []; // {file, url?}
+
+    function render() {
+      listEl.innerHTML = "";
+      items.forEach((it, i) => {
+        const li = document.createElement("li");
+        li.className = "item";
+
+        const num = document.createElement("span");
+        num.className = "num";
+        num.textContent = i + 1;
+        li.appendChild(num);
+
+        if (isImage) {
+          const img = document.createElement("img");
+          img.src = it.url;
+          img.alt = "";
+          li.appendChild(img);
+        } else {
+          const ico = document.createElement("span");
+          ico.className = "pdf-ico";
+          ico.textContent = "PDF";
+          li.appendChild(ico);
+        }
+
+        const name = document.createElement("div");
+        name.className = "name";
+        name.textContent = it.file.name;
+        const size = document.createElement("span");
+        size.className = "size";
+        size.textContent = fmtSize(it.file.size);
+        name.appendChild(size);
+        li.appendChild(name);
+
+        const ctrl = document.createElement("div");
+        ctrl.className = "ctrl";
+        const mk = (label, title, disabled, fn) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.textContent = label;
+          b.title = title;
+          b.disabled = disabled;
+          b.addEventListener("click", fn);
+          ctrl.appendChild(b);
+        };
+        mk("↑", "Yuqoriga", i === 0, () => move(i, -1));
+        mk("↓", "Pastga", i === items.length - 1, () => move(i, 1));
+        mk("✕", "Olib tashlash", false, () => remove(i));
+        li.appendChild(ctrl);
+        listEl.appendChild(li);
+      });
+      runBtn.disabled = items.length < minItems;
+    }
+
+    function move(i, d) {
+      const j = i + d;
+      if (j < 0 || j >= items.length) return;
+      [items[i], items[j]] = [items[j], items[i]];
+      render();
+    }
+    function remove(i) {
+      const [it] = items.splice(i, 1);
+      if (it.url) URL.revokeObjectURL(it.url);
+      render();
+    }
+    function add(files) {
+      for (const f of files) {
+        items.push({ file: f, url: isImage ? URL.createObjectURL(f) : null });
+      }
+      render();
+    }
+    function clear() {
+      items.forEach((it) => it.url && URL.revokeObjectURL(it.url));
+      items = [];
+      render();
+    }
+    return { add, clear, get files() { return items.map((i) => i.file); } };
+  }
+
+  function wireDrop(labelEl, inputEl, onFiles, accept) {
+    inputEl.addEventListener("change", () => {
+      onFiles([...inputEl.files]);
+      inputEl.value = "";
+    });
+    ["dragenter", "dragover"].forEach((ev) =>
+      labelEl.addEventListener(ev, (e) => { e.preventDefault(); labelEl.classList.add("over"); })
+    );
+    ["dragleave", "drop"].forEach((ev) =>
+      labelEl.addEventListener(ev, (e) => { e.preventDefault(); labelEl.classList.remove("over"); })
+    );
+    labelEl.addEventListener("drop", (e) => {
+      const files = [...e.dataTransfer.files].filter(accept);
+      if (files.length) onFiles(files);
+    });
+  }
+
+  const isPdf = (f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name);
+  const isImg = (f) => f.type.startsWith("image/");
+
+  /* ================= 1) RASM -> PDF ================= */
+  const imgList = createSortable({
+    listEl: $("imgList"), runBtn: $("imgRun"), minItems: 1, isImage: true,
+  });
+  wireDrop(document.querySelector('label[for="imgInput"]'), $("imgInput"),
+    (files) => imgList.add(files.filter(isImg)), isImg);
+  $("imgClear").addEventListener("click", () => { imgList.clear(); setStatus("imgStatus", ""); });
+
+  // JPG/PNG to'g'ridan-to'g'ri, qolganlari (WEBP va h.k.) canvas orqali PNG ga
+  async function embedImage(pdf, file) {
+    const buf = await readBuf(file);
+    if (file.type === "image/jpeg") return pdf.embedJpg(buf);
+    if (file.type === "image/png") return pdf.embedPng(buf);
+    const bmp = await createImageBitmap(file);
+    const c = document.createElement("canvas");
+    c.width = bmp.width; c.height = bmp.height;
+    c.getContext("2d").drawImage(bmp, 0, 0);
+    const blob = await new Promise((r) => c.toBlob(r, "image/png"));
+    return pdf.embedPng(await blob.arrayBuffer());
+  }
+
+  $("imgRun").addEventListener("click", async () => {
+    const btn = $("imgRun");
+    btn.disabled = true;
+    try {
+      const pdf = await PDFDocument.create();
+      const files = imgList.files;
+      for (let i = 0; i < files.length; i++) {
+        setStatus("imgStatus", `Qayta ishlanmoqda: ${i + 1}/${files.length}…`);
+        const img = await embedImage(pdf, files[i]);
+        const page = pdf.addPage([img.width, img.height]);
+        page.drawImage(img, { x: 0, y: 0, width: img.width, height: img.height });
+      }
+      const bytes = await pdf.save();
+      download(bytes, "rasmlar.pdf");
+      setStatus("imgStatus", `Tayyor! ${files.length} ta rasm PDF qilindi (${fmtSize(bytes.length)}).`, "ok");
+    } catch (e) {
+      console.error(e);
+      setStatus("imgStatus", "Xatolik: rasmlarni o'qib bo'lmadi.", "error");
+    } finally {
+      btn.disabled = imgList.files.length < 1;
+    }
+  });
+
+  /* ================= 2) MERGE ================= */
+  const mergeList = createSortable({
+    listEl: $("mergeList"), runBtn: $("mergeRun"), minItems: 2, isImage: false,
+  });
+  wireDrop(document.querySelector('label[for="mergeInput"]'), $("mergeInput"),
+    (files) => mergeList.add(files.filter(isPdf)), isPdf);
+  $("mergeClear").addEventListener("click", () => { mergeList.clear(); setStatus("mergeStatus", ""); });
+
+  $("mergeRun").addEventListener("click", async () => {
+    const btn = $("mergeRun");
+    btn.disabled = true;
+    try {
+      const out = await PDFDocument.create();
+      const files = mergeList.files;
+      for (let i = 0; i < files.length; i++) {
+        setStatus("mergeStatus", `Birlashtirilmoqda: ${i + 1}/${files.length}…`);
+        const src = await PDFDocument.load(await readBuf(files[i]), { ignoreEncryption: false });
+        const pages = await out.copyPages(src, src.getPageIndices());
+        pages.forEach((p) => out.addPage(p));
+      }
+      const bytes = await out.save();
+      download(bytes, "birlashtirilgan.pdf");
+      setStatus("mergeStatus", `Tayyor! Jami ${out.getPageCount()} sahifa (${fmtSize(bytes.length)}).`, "ok");
+    } catch (e) {
+      console.error(e);
+      setStatus("mergeStatus", "Xatolik: fayl buzilgan yoki parol bilan himoyalangan bo'lishi mumkin.", "error");
+    } finally {
+      btn.disabled = mergeList.files.length < 2;
+    }
+  });
+
+  /* ================= 3) SPLIT ================= */
+  let splitFile = null;
+  let splitPages = 0;
+
+  async function loadSplit(file) {
+    if (!file || !isPdf(file)) return setStatus("splitStatus", "Iltimos, PDF fayl tanlang.", "error");
+    try {
+      const doc = await PDFDocument.load(await readBuf(file));
+      splitFile = file;
+      splitPages = doc.getPageCount();
+      $("splitInfo").textContent = `📎 ${file.name} — ${splitPages} sahifa (${fmtSize(file.size)})`;
+      $("splitRange").placeholder = `Masalan: 1-${Math.min(3, splitPages)}${splitPages > 4 ? ", 5" : ""}`;
+      $("splitRun").disabled = false;
+      setStatus("splitStatus", "");
+    } catch (e) {
+      splitFile = null;
+      $("splitRun").disabled = true;
+      $("splitInfo").textContent = "";
+      setStatus("splitStatus", "Xatolik: PDF ni o'qib bo'lmadi.", "error");
+    }
+  }
+  wireDrop(document.querySelector('label[for="splitInput"]'), $("splitInput"),
+    (f) => loadSplit(f[0]), isPdf);
+
+  // "1-3, 5" -> [0,1,2,4]  (0-asosli indekslar), tartib va takrorlar saqlanadi
+  function parseRanges(str, max) {
+    const out = [];
+    const parts = str.split(/[,;\s]+/).filter(Boolean);
+    if (!parts.length) throw new Error("Sahifa raqamlarini kiriting.");
+    for (const p of parts) {
+      const m = p.match(/^(\d+)(?:\s*[-–]\s*(\d+))?$/);
+      if (!m) throw new Error(`Noto'g'ri format: "${p}"`);
+      const a = +m[1], b = m[2] ? +m[2] : a;
+      if (a < 1 || b < 1 || a > max || b > max)
+        throw new Error(`Sahifa 1 dan ${max} gacha bo'lishi kerak ("${p}").`);
+      if (a <= b) for (let i = a; i <= b; i++) out.push(i - 1);
+      else for (let i = a; i >= b; i--) out.push(i - 1);
+    }
+    return out;
+  }
+
+  $("splitRun").addEventListener("click", async () => {
+    const btn = $("splitRun");
+    btn.disabled = true;
+    try {
+      const idx = parseRanges($("splitRange").value, splitPages);
+      setStatus("splitStatus", "Ajratilmoqda…");
+      const src = await PDFDocument.load(await readBuf(splitFile));
+      const out = await PDFDocument.create();
+      const pages = await out.copyPages(src, idx);
+      pages.forEach((p) => out.addPage(p));
+      const bytes = await out.save();
+      download(bytes, "ajratilgan.pdf");
+      setStatus("splitStatus", `Tayyor! ${idx.length} ta sahifa ajratildi.`, "ok");
+    } catch (e) {
+      setStatus("splitStatus", e.message || "Xatolik yuz berdi.", "error");
+    } finally {
+      btn.disabled = !splitFile;
+    }
+  });
+
+  /* ================= 4) PDF -> TEXT ================= */
+  let extractedText = "";
+  let txtName = "matn";
+
+  async function extractText(file) {
+    if (!file || !isPdf(file)) return setStatus("txtStatus", "Iltimos, PDF fayl tanlang.", "error");
+    $("txtOut").classList.add("hidden");
+    $("txtActions").classList.add("hidden");
+    try {
+      const pdf = await pdfjsLib.getDocument({ data: await readBuf(file) }).promise;
+      const chunks = [];
+      for (let i = 1; i <= pdf.numPages; i++) {
+        setStatus("txtStatus", `O'qilmoqda: ${i}/${pdf.numPages}…`);
+        const page = await pdf.getPage(i);
+        const content = await page.getTextContent();
+        let line = "", text = "";
+        for (const it of content.items) {
+          line += it.str;
+          if (it.hasEOL) { text += line + "\n"; line = ""; } else if (it.str && !it.str.endsWith(" ")) line += " ";
+        }
+        text += line;
+        chunks.push(`--- ${i}-sahifa ---\n${text.trim()}`);
+      }
+      extractedText = chunks.join("\n\n");
+      txtName = file.name.replace(/\.pdf$/i, "") || "matn";
+      const hasText = extractedText.replace(/--- \d+-sahifa ---/g, "").trim().length > 0;
+      if (!hasText) {
+        setStatus("txtStatus", "Bu PDF da matn topilmadi (ehtimol, skaner qilingan rasm).", "error");
+        return;
+      }
+      $("txtOut").value = extractedText;
+      $("txtOut").classList.remove("hidden");
+      $("txtActions").classList.remove("hidden");
+      setStatus("txtStatus", `Tayyor! ${pdf.numPages} sahifadan ${extractedText.length} belgi olindi.`, "ok");
+    } catch (e) {
+      console.error(e);
+      setStatus("txtStatus", "Xatolik: PDF ni o'qib bo'lmadi.", "error");
+    }
+  }
+  wireDrop(document.querySelector('label[for="txtInput"]'), $("txtInput"),
+    (f) => extractText(f[0]), isPdf);
+
+  $("txtCopy").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(extractedText);
+    } catch (_) {
+      $("txtOut").select();
+      document.execCommand("copy");
+    }
+    toast("Nusxalandi ✅");
+  });
+  $("txtDownload").addEventListener("click", () =>
+    download(new TextEncoder().encode(extractedText), txtName + ".txt", "text/plain;charset=utf-8")
+  );
+
+  /* ================= 5) COMPRESS ================= */
+  // scale — render o'lchami (1 = 72 dpi), quality — JPEG sifati
+  const LEVELS = {
+    light:  { scale: 2.0, quality: 0.85 },
+    medium: { scale: 1.5, quality: 0.65 },
+    strong: { scale: 1.2, quality: 0.45 },
+  };
+  let compFile = null;
+
+  async function loadCompress(file) {
+    if (!file || !isPdf(file)) return setStatus("compStatus", "Iltimos, PDF fayl tanlang.", "error");
+    try {
+      const doc = await pdfjsLib.getDocument({ data: (await readBuf(file)).slice(0) }).promise;
+      compFile = file;
+      $("compInfo").textContent = `📎 ${file.name} — ${doc.numPages} sahifa (${fmtSize(file.size)})`;
+      $("compRun").disabled = false;
+      setStatus("compStatus", "");
+    } catch (e) {
+      compFile = null;
+      $("compRun").disabled = true;
+      $("compInfo").textContent = "";
+      setStatus("compStatus", "Xatolik: PDF ni o'qib bo'lmadi (parol bo'lishi mumkin).", "error");
+    }
+  }
+  wireDrop(document.querySelector('label[for="compInput"]'), $("compInput"),
+    (f) => loadCompress(f[0]), isPdf);
+
+  function canvasToJpeg(canvas, quality) {
+    return new Promise((resolve, reject) =>
+      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("toBlob xato"))), "image/jpeg", quality)
+    );
+  }
+
+  // Har bir sahifani canvasga chizib, JPEG qilib, yangi PDF ga joylaydi
+  async function compressPdf(buf, { scale, quality }, onProgress) {
+    const src = await pdfjsLib.getDocument({ data: buf.slice(0) }).promise;
+    const out = await PDFDocument.create();
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d", { alpha: false });
+
+    for (let i = 1; i <= src.numPages; i++) {
+      onProgress(i, src.numPages);
+      const page = await src.getPage(i);
+      const vp = page.getViewport({ scale });
+      canvas.width = Math.floor(vp.width);
+      canvas.height = Math.floor(vp.height);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvasContext: ctx, viewport: vp }).promise;
+
+      const jpg = await canvasToJpeg(canvas, quality);
+      const img = await out.embedJpg(await jpg.arrayBuffer());
+      const base = page.getViewport({ scale: 1 }); // sahifa o'lchami (pt)
+      const p = out.addPage([base.width, base.height]);
+      p.drawImage(img, { x: 0, y: 0, width: base.width, height: base.height });
+      page.cleanup();
+    }
+    return out.save();
+  }
+
+  $("compRun").addEventListener("click", async () => {
+    const btn = $("compRun");
+    btn.disabled = true;
+    try {
+      const original = await readBuf(compFile);
+      const level = LEVELS[$("compLevel").value];
+      const bytes = await compressPdf(original, level, (i, n) =>
+        setStatus("compStatus", `Siqilmoqda: ${i}/${n} sahifa…`)
+      );
+      const before = original.byteLength, after = bytes.length;
+      const baseName = compFile.name.replace(/\.pdf$/i, "") || "fayl";
+
+      if (after >= before) {
+        // Siqish foyda bermadi (masalan, matnli vektor PDF) — asl faylni beramiz
+        download(original, compFile.name);
+        setStatus("compStatus",
+          `Hajmi kamaymadi (${fmtSize(before)} → ${fmtSize(after)}), shuning uchun asl fayl yuklandi.`);
+      } else {
+        download(bytes, baseName + "_siqilgan.pdf");
+        const pct = Math.round((1 - after / before) * 100);
+        setStatus("compStatus",
+          `Tayyor! ${fmtSize(before)} → ${fmtSize(after)} (−${pct}%).`, "ok");
+      }
+    } catch (e) {
+      console.error(e);
+      setStatus("compStatus", "Xatolik: PDF ni siqib bo'lmadi.", "error");
+    } finally {
+      btn.disabled = !compFile;
+    }
+  });
+})();
